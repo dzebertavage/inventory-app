@@ -29,7 +29,7 @@ final class InventoryState {
     /** key (sheet!cell) -> number text, or BLANK. Missing = not touched yet. */
     final Map<String, String> entries = new HashMap<>();
     int tab, item, field;
-    /** Low-stock checkbox choices the user made by hand: item key -> checked. Items not in here follow par. */
+    /** Low-stock checkboxes: item key -> checked. Unchecked until the user taps them. */
     final Map<String, Boolean> lowManual = new HashMap<>();
 
     private final File dir;
@@ -200,23 +200,10 @@ final class InventoryState {
         return f.label != null && f.label.trim().equalsIgnoreCase("qty on hand");
     }
 
-    /** At or below par, using the saved Qty on Hand (or {@code typing} for the selected field, if given). */
-    boolean autoLow(XlsxBook.Item it, XlsxBook.Field typingField, String typing) {
-        BigDecimal par = number(it.par);
-        if (par == null) return false;
-        for (XlsxBook.Field f : it.fields) {
-            if (!isQtyField(f)) continue;
-            String v = (f == typingField && typing != null && !typing.isEmpty()) ? typing : effectiveValue(it, f);
-            BigDecimal n = number(v);
-            if (n != null && n.compareTo(par) <= 0) return true;
-        }
-        return false;
-    }
-
-    /** Whether the low-stock box is checked: a hand-made choice wins; otherwise it follows par. */
-    boolean isLow(XlsxBook.Item it, boolean auto) {
+    /** Whether the low-stock box is checked. Only ever set by hand. */
+    boolean isLow(XlsxBook.Item it) {
         Boolean m = lowManual.get(itemKey(it));
-        return m != null ? m : auto;
+        return m != null && m;
     }
 
     /** The bulleted low-stock list for an email, in sheet order. Empty string if none. */
@@ -224,7 +211,7 @@ final class InventoryState {
         StringBuilder sb = new StringBuilder();
         for (XlsxBook.Tab t : book.tabs) {
             for (XlsxBook.Item it : t.items) {
-                if (!isLow(it, autoLow(it, null, null))) continue;
+                if (!isLow(it)) continue;
                 sb.append("• ").append(oneLine(it.description));
                 if (it.vendor != null) sb.append(" (").append(oneLine(it.vendor)).append(")");
                 sb.append(": ").append(countText(it));
@@ -237,7 +224,7 @@ final class InventoryState {
 
     int lowStockCount() {
         int n = 0;
-        for (XlsxBook.Tab t : book.tabs) for (XlsxBook.Item it : t.items) if (isLow(it, autoLow(it, null, null))) n++;
+        for (XlsxBook.Tab t : book.tabs) for (XlsxBook.Item it : t.items) if (isLow(it)) n++;
         return n;
     }
 

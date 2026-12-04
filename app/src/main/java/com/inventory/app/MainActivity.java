@@ -577,8 +577,7 @@ public class MainActivity extends Activity {
             iv.fieldBoxes.get(f).setBackground(ripple(rounded(fill, dp(10), sel ? dp(3) : dp(1), stroke)));
         }
         iv.parBadge.setVisibility(belowPar ? View.VISIBLE : View.GONE);
-        boolean typing = selectedItem && !buffer.isEmpty();
-        boolean low = state.isLow(it, state.autoLow(it, typing ? state.currentField() : null, typing ? buffer : null));
+        boolean low = state.isLow(it);
         iv.lowToggle.setText(low ? "☑  Low stock" : "☐  Low stock");
         iv.lowToggle.setTextColor(low ? Color.WHITE : C_INK2);
         iv.lowToggle.setBackground(ripple(rounded(low ? C_WARN : 0xFFF8F6F2, dp(10), low ? 0 : dp(2), C_LINE)));
@@ -589,13 +588,11 @@ public class MainActivity extends Activity {
         iv.card.setElevation(selectedItem ? dp(4) : dp(1));
     }
 
-    /** Flips the low-stock box; from then on this item keeps the hand-made choice. */
+    /** Flips the low-stock box. */
     private void toggleLow(int index) {
         if (index < 0 || index >= itemViews.size()) return;
         XlsxBook.Item it = itemViews.get(index).item;
-        boolean typing = index == state.item && !buffer.isEmpty();
-        boolean now = state.isLow(it, state.autoLow(it, typing ? state.currentField() : null, typing ? buffer : null));
-        state.lowManual.put(InventoryState.itemKey(it), !now);
+        state.lowManual.put(InventoryState.itemKey(it), !state.isLow(it));
         state.save();
         refreshCard(index);
     }
