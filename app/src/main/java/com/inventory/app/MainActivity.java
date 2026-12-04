@@ -108,6 +108,7 @@ public class MainActivity extends Activity {
         LinearLayout card;
         View stripe;
         TextView parBadge;
+        TextView lowToggle;
         final List<LinearLayout> fieldBoxes = new ArrayList<>();
         final List<TextView> fieldValues = new ArrayList<>();
         final List<TextView> fieldNotes = new ArrayList<>();
@@ -460,9 +461,21 @@ public class MainActivity extends Activity {
         body.setPadding(dp(16), dp(12), dp(16), dp(14));
         outer.addView(body, new LinearLayout.LayoutParams(0, -2, 1));
 
-        // Description (most prominent)
+        // Description (most prominent) + low-stock checkbox
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.TOP);
         TextView desc = text(it.description, 23, C_INK, true);
-        body.addView(desc);
+        top.addView(desc, new LinearLayout.LayoutParams(0, -2, 1));
+        iv.lowToggle = text("", 16, C_INK2, true);
+        iv.lowToggle.setGravity(Gravity.CENTER);
+        iv.lowToggle.setPadding(dp(12), 0, dp(14), 0);
+        iv.lowToggle.setSingleLine(true);
+        iv.lowToggle.setClickable(true);
+        iv.lowToggle.setOnClickListener(v -> { haptic(v); toggleLow(index); });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, dp(48));
+        tlp.leftMargin = dp(10);
+        top.addView(iv.lowToggle, tlp);
+        body.addView(top);
         // Vendor (second) — keep the line even when there is no vendor
         TextView vendor = text(it.vendor == null ? " " : it.vendor.replace('\n', ' '), 18, C_INK2, false);
         vendor.setPadding(0, dp(2), 0, 0);
@@ -564,11 +577,27 @@ public class MainActivity extends Activity {
             iv.fieldBoxes.get(f).setBackground(ripple(rounded(fill, dp(10), sel ? dp(3) : dp(1), stroke)));
         }
         iv.parBadge.setVisibility(belowPar ? View.VISIBLE : View.GONE);
-        iv.stripe.setBackgroundColor(belowPar ? C_WARN : (allDone ? C_DONE : (selectedItem ? C_SELECT : 0x00000000)));
+        boolean typing = selectedItem && !buffer.isEmpty();
+        boolean low = state.isLow(it, state.autoLow(it, typing ? state.currentField() : null, typing ? buffer : null));
+        iv.lowToggle.setText(low ? "☑  Low stock" : "☐  Low stock");
+        iv.lowToggle.setTextColor(low ? Color.WHITE : C_INK2);
+        iv.lowToggle.setBackground(ripple(rounded(low ? C_WARN : 0xFFF8F6F2, dp(10), low ? 0 : dp(2), C_LINE)));
+        iv.stripe.setBackgroundColor(low || belowPar ? C_WARN : (allDone ? C_DONE : (selectedItem ? C_SELECT : 0x00000000)));
         GradientDrawable bg = rounded(C_CARD, dp(14), selectedItem ? dp(2) : 0, selectedItem ? C_SELECT : 0);
         iv.card.setBackground(bg);
         iv.card.setClipToOutline(true);
         iv.card.setElevation(selectedItem ? dp(4) : dp(1));
+    }
+
+    /** Flips the low-stock box; from then on this item keeps the hand-made choice. */
+    private void toggleLow(int index) {
+        if (index < 0 || index >= itemViews.size()) return;
+        XlsxBook.Item it = itemViews.get(index).item;
+        boolean typing = index == state.item && !buffer.isEmpty();
+        boolean now = state.isLow(it, state.autoLow(it, typing ? state.currentField() : null, typing ? buffer : null));
+        state.lowManual.put(InventoryState.itemKey(it), !now);
+        state.save();
+        refreshCard(index);
     }
 
     private void scrollToCurrent(boolean smooth) {
@@ -1165,14 +1194,44 @@ public class MainActivity extends Activity {
                             .setPositiveButton("OK", null).show();
                     return;
                 }
-                new AlertDialog.Builder(this)
+                String list = state.lowStockList();
+                AlertDialog.Builder done = new AlertDialog.Builder(this)
                         .setTitle("Inventory exported")
-                        .setMessage("Saved to:\n" + path)
                         .setPositiveButton("Done", null)
-                        .setNeutralButton("Share / email", (d, w) -> share(result))
-                        .show();
+                        .setNeutralButton("Share file", (d, w) -> share(result));
+                if (list.isEmpty()) {
+                    done.setMessage("Saved to:\n" + path + "\n\nNo items are marked low stock.");
+                } else {
+                    boolean copied = copyToClipboard("Low stock", list);
+                    int n = state.lowStockCount();
+                    done.setMessage("Saved to:\n" + path + "\n\n"
+                                    + "Low stock (" + n + (n == 1 ? " item" : " items") + ")"
+                                    + (copied ? " — copied to the clipboard, ready to paste:" : ":")
+                                    + "\n\n" + list)
+                            .setNegativeButton("Email list", (d, w) -> emailList(list));
+                }
+                done.show();
             });
         });
+    }
+
+    private boolean copyToClipboard(String label, String text) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void emailList(String list) {
+        Intent s = new Intent(Intent.ACTION_SEND);
+        s.setType("text/plain");
+        s.putExtra(Intent.EXTRA_SUBJECT, "Low stock " + new SimpleDateFormat("MM/dd/yy", Locale.US).format(new Date()));
+        s.putExtra(Intent.EXTRA_TEXT, "Low stock items:\n\n" + list + "\n");
+        startActivity(Intent.createChooser(s, "Send low stock list"));
     }
 
     private void share(Uri file) {

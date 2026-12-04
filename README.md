@@ -10,6 +10,10 @@ A portrait-mode Android tablet app for filling out the monthly warehouse invento
   **Use answer** rounds the result to 2 decimals and drops it into the selected field's display on the Count tab. It is saved only when you press **Next**.
   The calculation and history are kept when you switch tabs or close the app; AC clears the current calculation.
 - **Qty on Hand** turns red with "AT / BELOW PAR" when it is at or below Par.
+- Each card has a **Low stock** checkbox. It checks itself when Qty on Hand is at or below Par, and unchecks if the count goes back above Par.
+  Once you tap it yourself, your choice sticks for that item. Items without a Par can be checked by hand. The checkmarks are not written into the spreadsheet.
+- After export, the checked items are listed in sheet order as `• Name (Vendor): 2 on hand, par 6` and copied to the clipboard.
+  **Email list** opens an email with the list in the body.
 - Progress saves after every entry.
 - **Export** warns about anything not yet counted or marked Blank. It then writes
   `Internal storage/Inventories/<YYYY>/Monthly Inventory MM-DD-YY.xlsx` and creates the year folder if needed.

@@ -6,6 +6,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.math.BigDecimal;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +29,8 @@ final class InventoryState {
     /** key (sheet!cell) -> number text, or BLANK. Missing = not touched yet. */
     final Map<String, String> entries = new HashMap<>();
     int tab, item, field;
+    /** Low-stock checkbox choices the user made by hand: item key -> checked. Items not in here follow par. */
+    final Map<String, Boolean> lowManual = new HashMap<>();
 
     private final File dir;
 
@@ -43,6 +46,7 @@ final class InventoryState {
         if (!sourceFile().exists()) return false;
         book = XlsxBook.load(Files.readAllBytes(sourceFile().toPath()));
         entries.clear();
+        lowManual.clear();
         tab = item = field = 0;
         fileName = null;
         if (progressFile().exists()) {
@@ -55,6 +59,13 @@ final class InventoryState {
                         String k = it.next();
                         String v = e.getString(k);
                         entries.put(k, v.equals("b") ? BLANK : v.substring(2));
+                    }
+                }
+                JSONObject low = o.optJSONObject("low");
+                if (low != null) {
+                    for (Iterator<String> it = low.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        lowManual.put(k, low.getBoolean(k));
                     }
                 }
                 tab = o.optInt("tab", 0);
@@ -74,6 +85,7 @@ final class InventoryState {
         book = b;
         fileName = name;
         entries.clear();
+        lowManual.clear();
         tab = item = field = 0;
         save();
     }
@@ -87,6 +99,9 @@ final class InventoryState {
                 e.put(en.getKey(), BLANK.equals(en.getValue()) ? "b" : "v:" + en.getValue());
             }
             o.put("entries", e);
+            JSONObject low = new JSONObject();
+            for (Map.Entry<String, Boolean> en : lowManual.entrySet()) low.put(en.getKey(), (boolean) en.getValue());
+            o.put("low", low);
             o.put("tab", tab);
             o.put("item", item);
             o.put("field", field);
@@ -175,6 +190,85 @@ final class InventoryState {
             }
         }
         return false;
+    }
+
+    // ------------------------------------------------------------ low stock
+
+    static String itemKey(XlsxBook.Item it) { return it.sheetPath + "!row" + it.row; }
+
+    static boolean isQtyField(XlsxBook.Field f) {
+        return f.label != null && f.label.trim().equalsIgnoreCase("qty on hand");
+    }
+
+    /** At or below par, using the saved Qty on Hand (or {@code typing} for the selected field, if given). */
+    boolean autoLow(XlsxBook.Item it, XlsxBook.Field typingField, String typing) {
+        BigDecimal par = number(it.par);
+        if (par == null) return false;
+        for (XlsxBook.Field f : it.fields) {
+            if (!isQtyField(f)) continue;
+            String v = (f == typingField && typing != null && !typing.isEmpty()) ? typing : effectiveValue(it, f);
+            BigDecimal n = number(v);
+            if (n != null && n.compareTo(par) <= 0) return true;
+        }
+        return false;
+    }
+
+    /** Whether the low-stock box is checked: a hand-made choice wins; otherwise it follows par. */
+    boolean isLow(XlsxBook.Item it, boolean auto) {
+        Boolean m = lowManual.get(itemKey(it));
+        return m != null ? m : auto;
+    }
+
+    /** The bulleted low-stock list for an email, in sheet order. Empty string if none. */
+    String lowStockList() {
+        StringBuilder sb = new StringBuilder();
+        for (XlsxBook.Tab t : book.tabs) {
+            for (XlsxBook.Item it : t.items) {
+                if (!isLow(it, autoLow(it, null, null))) continue;
+                sb.append("• ").append(oneLine(it.description));
+                if (it.vendor != null) sb.append(" (").append(oneLine(it.vendor)).append(")");
+                sb.append(": ").append(countText(it));
+                if (it.par != null) sb.append(", par ").append(it.par);
+                sb.append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    int lowStockCount() {
+        int n = 0;
+        for (XlsxBook.Tab t : book.tabs) for (XlsxBook.Item it : t.items) if (isLow(it, autoLow(it, null, null))) n++;
+        return n;
+    }
+
+    private String countText(XlsxBook.Item it) {
+        // Items with a Qty on Hand column: "2 on hand"
+        for (XlsxBook.Field f : it.fields) {
+            if (!isQtyField(f)) continue;
+            return describe(effectiveValue(it, f), " on hand");
+        }
+        // Coffee-style items: "5 lb Bags 3, Lbs in Buckets 12" (only the fields that have a number)
+        StringBuilder sb = new StringBuilder();
+        for (XlsxBook.Field f : it.fields) {
+            String v = effectiveValue(it, f);
+            if (number(v) == null) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(f.label).append(" ").append(v);
+        }
+        return sb.length() == 0 ? "not counted" : sb.toString();
+    }
+
+    private static String describe(String v, String suffix) {
+        if (v == null) return "not counted";
+        if (BLANK.equals(v)) return "blank";
+        return v + suffix;
+    }
+
+    private static String oneLine(String s) { return s.replaceAll("\\s+", " ").trim(); }
+
+    private static BigDecimal number(String s) {
+        if (s == null || BLANK.equals(s)) return null;
+        try { return new BigDecimal(s.trim()); } catch (NumberFormatException e) { return null; }
     }
 
     /** Builds the cell edits for export. Untouched fields are left exactly as they are in the sheet. */
