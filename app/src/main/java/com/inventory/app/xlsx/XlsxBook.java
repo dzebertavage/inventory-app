@@ -124,7 +124,6 @@ public final class XlsxBook {
         return t;
     }
 
-    private static final Pattern ROW = Pattern.compile("<row\\b([^>]*?)(/>|>(.*?)</row>)", Pattern.DOTALL);
     private static final Pattern CELL = Pattern.compile("<c\\b([^>]*?)(/>|>(.*?)</c>)", Pattern.DOTALL);
 
     private static final class RawCell {
@@ -144,15 +143,33 @@ public final class XlsxBook {
         Map<String, String> headerLabel = null;   // column letter -> header as written
         String section = null;
 
-        Matcher rowM = ROW.matcher(data);
-        while (rowM.find()) {
-            String rAttr = attr("<row" + rowM.group(1) + ">", "r");
-            if (rAttr == null || rowM.group(3) == null) continue;
+        // Walk the rows with plain text searches. Most rows hold only empty, formatted cells,
+        // so jump straight to rows that contain a value (<v>), formula (<f>) or inline text (<is>).
+        int nextV = -2, nextF = -2, nextIs = -2;
+        int pos = 0;
+        while (true) {
+            int rs = data.indexOf("<row", pos);
+            if (rs < 0) break;
+            int he = data.indexOf('>', rs);
+            if (he < 0) break;
+            if (data.charAt(he - 1) == '/') { pos = he + 1; continue; }     // <row .../>
+            int re = data.indexOf("</row>", he);
+            if (re < 0) break;
+            pos = re + 6;
+            if (nextV != -1 && nextV < he) nextV = data.indexOf("<v", he);
+            if (nextF != -1 && nextF < he) nextF = data.indexOf("<f", he);
+            if (nextIs != -1 && nextIs < he) nextIs = data.indexOf("<is", he);
+            boolean content = (nextV >= 0 && nextV < re) || (nextF >= 0 && nextF < re) || (nextIs >= 0 && nextIs < re);
+            if (!content) continue;
+            String rowBody = data.substring(he + 1, re);
+            String rAttr = attr(data.substring(rs + 4, he), "r");
+            if (rAttr == null) continue;
             int rowNum = Integer.parseInt(rAttr);
             Map<String, RawCell> cells = new LinkedHashMap<>();
-            Matcher cm = CELL.matcher(rowM.group(3));
+            Matcher cm = CELL.matcher(rowBody);
             while (cm.find()) {
-                String head = "<c" + cm.group(1) + ">";
+                if (cm.group(3) == null) continue;   // <c .../> : an empty cell
+                String head = cm.group(1);
                 String ref = attr(head, "r");
                 if (ref == null) continue;
                 RawCell rc = new RawCell();
@@ -483,9 +500,21 @@ public final class XlsxBook {
 
     private static String str(byte[] b) { return b == null ? null : new String(b, StandardCharsets.UTF_8); }
 
+    /** Value of attribute {@code name} in a tag (or a tag's attribute text), or null. */
     static String attr(String tag, String name) {
-        Matcher m = Pattern.compile("[\\s<]" + Pattern.quote(name) + "\\s*=\\s*\"([^\"]*)\"").matcher(tag);
-        return m.find() ? m.group(1) : null;
+        String key = name + "=\"";
+        int from = 0;
+        while (true) {
+            int i = tag.indexOf(key, from);
+            if (i < 0) return null;
+            char before = i == 0 ? ' ' : tag.charAt(i - 1);
+            if (before == ' ' || before == '\t' || before == '\n' || before == '\r' || before == '<') {
+                int start = i + key.length();
+                int end = tag.indexOf('"', start);
+                return end < 0 ? null : tag.substring(start, end);
+            }
+            from = i + key.length();
+        }
     }
 
     private static String removeAttr(String attrs, String name) {
